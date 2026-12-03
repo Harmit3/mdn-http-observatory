@@ -18,11 +18,7 @@ export const DUPLICATE_WARNINGS_KEY = "_observatory_duplicate_key_warnings";
  * @returns {Map<string, Set<string>>}
  */
 export function parseCspMeta(cspList) {
-  const ret = parseCsp(cspList);
-  for (const directive of DIRECTIVES_DISALLOWED_IN_META) {
-    ret.delete(directive);
-  }
-  return ret;
+  return parseCsp([], cspList);
 }
 
 /**
@@ -34,7 +30,7 @@ export function parseCspMeta(cspList) {
  * @param {string[]} cspList
  * @returns {Map<string, Set<string>>}
  */
-export function parseCsp(cspList) {
+function parsePolicy(cspList) {
   const cleanCspList = cspList.map((cspString) =>
     cspString.replaceAll(/[\r\n]/g, "").trim()
   );
@@ -207,4 +203,102 @@ function pathPartMatch(pathA, pathB) {
     }
   }
   return true;
+}
+
+// CSP fetch directives inherit only within their own policy.
+/** @type {Map<string, string[]>} */
+const FALLBACKS = new Map([
+  ["script-src-elem", ["script-src", "default-src"]],
+  ["script-src-attr", ["script-src", "default-src"]],
+  ["style-src-elem", ["style-src", "default-src"]],
+  ["style-src-attr", ["style-src", "default-src"]],
+  ["worker-src", ["child-src", "script-src", "default-src"]],
+  ["frame-src", ["child-src", "default-src"]],
+  ...[
+    "child-src",
+    "connect-src",
+    "font-src",
+    "img-src",
+    "manifest-src",
+    "media-src",
+    "object-src",
+    "script-src",
+    "style-src",
+    "prefetch-src",
+  ].map((directive) => /** @type {[string, string[]]} */ ([directive, ["default-src"]])),
+]);
+
+/**
+ * Combine effective source lists using the existing path-matching model.
+ * An absent directive with no fallback is unrestricted, not 'none'.
+ * @param {Map<string, Set<string>>[]} policies
+ * @returns {Map<string, Set<string>>}
+ */
+function mergePolicies(policies) {
+  const result = new Map();
+  const directives = new Set(policies.flatMap((policy) => [...policy.keys()]));
+  for (const directive of directives) {
+    if (directive === DUPLICATE_WARNINGS_KEY) {
+      result.set(
+        directive,
+        new Set(policies.flatMap((policy) => [...(policy.get(directive) ?? [])]))
+      );
+      continue;
+    }
+    /** @type {Set<string> | undefined} */
+    let effective;
+    for (const policy of policies) {
+      const fallback = (FALLBACKS.get(directive) ?? []).find((key) =>
+        policy.has(key)
+      );
+      const sources =
+        policy.get(directive) ?? (fallback ? policy.get(fallback) : undefined);
+      if (!sources) {
+        continue;
+      }
+      if (!effective) {
+        effective = new Set(sources);
+        continue;
+      }
+      /** @type {Set<string>} */
+      const intersection = new Set();
+      for (const a of effective) {
+        for (const b of sources) {
+          if (a === b) {
+            intersection.add(a);
+          } else if (pathPartMatch(a, b)) {
+            intersection.add(b);
+          } else if (pathPartMatch(b, a)) {
+            intersection.add(a);
+          }
+        }
+      }
+      effective = intersection;
+    }
+    if (effective) {
+      result.set(directive, effective.size ? effective : new Set(["'none'"]));
+    }
+  }
+  return result;
+}
+
+/**
+ * Parse header policies and optional meta policies separately, resolving
+ * directive fallbacks before intersecting their effective sources.
+ * @param {string[]} cspList
+ * @param {string[]} [metaList]
+ * @returns {Map<string, Set<string>>}
+ */
+export function parseCsp(cspList, metaList = []) {
+  const policies = [
+    ...cspList.map((policy) => parsePolicy([policy])),
+    ...metaList.map((policy) => {
+      const parsed = parsePolicy([policy]);
+      for (const directive of DIRECTIVES_DISALLOWED_IN_META) {
+        parsed.delete(directive);
+      }
+      return parsed;
+    }),
+  ];
+  return mergePolicies(policies);
 }

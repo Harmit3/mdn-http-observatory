@@ -505,6 +505,37 @@ describe("Content Security Policy", () => {
     });
   });
 
+  for (const { policies, expected } of [
+    {
+      policies: ["frame-ancestors 'none'", "default-src https:"],
+      expected: Expectation.CspImplementedWithUnsafeInline,
+    },
+    {
+      policies: ["default-src 'unsafe-inline'", "script-src 'unsafe-inline'"],
+      expected: Expectation.CspImplementedWithUnsafeInline,
+    },
+    {
+      policies: ["script-src 'unsafe-inline'", "default-src 'self'"],
+      expected: Expectation.CspImplementedWithNoUnsafe,
+    },
+    {
+      policies: ["object-src *", "default-src 'none'"],
+      expected: Expectation.CspImplementedWithNoUnsafeDefaultSrcNone,
+    },
+  ]) {
+    it(`scores both policy orders consistently: ${policies.join(", ")}`, () => {
+      for (const order of [policies, [...policies].reverse()]) {
+        const requests = emptyRequests();
+        setHeader(
+          requests.responses.auto,
+          "Content-Security-Policy",
+          order.join(", ")
+        );
+        assert.equal(contentSecurityPolicyTest(requests).result, expected);
+      }
+    });
+  }
+
   it("multiple CSP headers with differing policies produce correct intersection", async () => {
     // Per W3 CSP3 section 8.1, when multiple policies are in effect, all must be satisfied.
     // The restrictive middle policy (no 'unsafe-inline', no script-src) is sandwiched between
@@ -528,7 +559,7 @@ describe("Content Security Policy", () => {
     assert.isTrue(result["pass"]);
     assert.deepEqual(result["data"], {
       "default-src": ["'none'"],
-      "script-src": ["'self'"],
+      "script-src": ["'none'"],
       "style-src": ["'self'"],
     });
   });

@@ -183,6 +183,33 @@ describe("Content Security Policy Parser", function () {
     );
   });
 
+  it("resolves fallbacks before intersecting policies in either order", () => {
+    const policies = ["script-src 'unsafe-inline'", "default-src 'self'"];
+    for (const order of [policies, [...policies].reverse()]) {
+      const result = parseCsp(order);
+      assert.deepEqual(result.get("script-src"), new Set(["'none'"]));
+      assert.deepEqual(result.get("default-src"), new Set(["'self'"]));
+    }
+  });
+
+  it("does not restrict directives absent from another policy", () => {
+    const policies = ["frame-ancestors 'none'", "default-src https:"];
+    for (const order of [policies, [...policies].reverse()]) {
+      const result = parseCsp(order);
+      assert.deepEqual(result.get("frame-ancestors"), new Set(["'none'"]));
+      assert.deepEqual(result.get("default-src"), new Set(["https:"]));
+    }
+  });
+
+  it("applies fallback restrictions from every policy", () => {
+    const result = parseCsp([
+      "script-src 'self'",
+      "default-src 'none'",
+      "script-src 'self'",
+    ]);
+    assert.deepEqual(result.get("script-src"), new Set(["'none'"]));
+  });
+
   it("should throw error for invalid policies", function () {
     const policies = [
       "  ",

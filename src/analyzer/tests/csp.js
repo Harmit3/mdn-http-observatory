@@ -117,7 +117,8 @@ export function contentSecurityPolicyTest(
 
   try {
     csp = parseCsp(
-      [...httpCspPolicies, ...equivCspPolicies].filter((x) => x !== null)
+      httpCspPolicies,
+      equivCspPolicies
     );
   } catch {
     output.result = Expectation.CspHeaderInvalid;
